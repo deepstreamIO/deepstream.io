@@ -8,6 +8,15 @@ import * as testHelper from '../../test/helper/test-helper'
 import { RecordTransition } from './record-transition'
 import { PromiseDelay } from '../../utils/utils';
 
+
+function expectedBroadcastMessage (version: number) {
+  const message: any = Object.assign({}, M.recordUpdate, { version })
+  // M.recordUpdate gains a correlationId key from earlier transitions; it is
+  // removed from the message while it is being broadcast
+  delete message.correlationId
+  return message
+}
+
 describe('RecordTransition', () => {
   let services: any
   let config: any
@@ -214,6 +223,137 @@ describe('record transitions', () => {
     expect(recordTransition.hasVersion(M.recordUpdate.version)).to.equal(true)
     expect(recordTransition.hasVersion(M.recordUpdate.version + 1)).to.equal(false)
     expect(recordTransition.hasVersion(M.recordUpdate.version + 2)).to.equal(false)
+  })
+
+  it('rolls a server-assigned version back to 0 at the maximum int32 version', () => {
+    const MAX_VERSION = 2147483647
+    services.cache.set(M.recordUpdate.name, MAX_VERSION, Object.assign({}, M.recordData), () => {})
+
+    testMocks.recordHandlerMock
+      .expects('broadcastUpdate')
+      .once()
+      .withExactArgs(M.recordUpdate.name, expectedBroadcastMessage(0), false, client.socketWrapper)
+
+    testMocks.recordHandlerMock
+      .expects('transitionComplete')
+      .once()
+      .withExactArgs(M.recordUpdate.name)
+
+    recordTransition.add(client.socketWrapper, Object.assign({}, M.recordUpdate, { version: -1 }))
+
+    expect(services.cache.lastSetVersion).to.equal(0)
+    expect(services.storage.lastSetVersion).to.equal(0)
+  })
+
+  it('accepts a client version one past the maximum int32 as the wrapped version 0', () => {
+    const MAX_VERSION = 2147483647
+    services.cache.set(M.recordUpdate.name, MAX_VERSION, Object.assign({}, M.recordData), () => {})
+
+    testMocks.recordHandlerMock
+      .expects('broadcastUpdate')
+      .once()
+      .withExactArgs(M.recordUpdate.name, expectedBroadcastMessage(0), false, client.socketWrapper)
+
+    testMocks.recordHandlerMock
+      .expects('transitionComplete')
+      .once()
+      .withExactArgs(M.recordUpdate.name)
+
+    recordTransition.add(client.socketWrapper, Object.assign({}, M.recordUpdate, { version: MAX_VERSION + 1 }))
+
+    expect(services.cache.lastSetVersion).to.equal(0)
+  })
+
+  it('accepts the int32-wrapped form of a version one past the maximum', () => {
+    const MAX_VERSION = 2147483647
+    services.cache.set(M.recordUpdate.name, MAX_VERSION, Object.assign({}, M.recordData), () => {})
+
+    testMocks.recordHandlerMock
+      .expects('broadcastUpdate')
+      .once()
+      .withExactArgs(M.recordUpdate.name, expectedBroadcastMessage(0), false, client.socketWrapper)
+
+    testMocks.recordHandlerMock
+      .expects('transitionComplete')
+      .once()
+      .withExactArgs(M.recordUpdate.name)
+
+    // 2147483648 decoded from an int32 protobuf field is -2147483648
+    recordTransition.add(client.socketWrapper, Object.assign({}, M.recordUpdate, { version: -2147483648 }))
+
+    expect(services.cache.lastSetVersion).to.equal(0)
+  })
+
+  it('normalizes a legacy stored version above the maximum int32', () => {
+    services.cache.set(M.recordUpdate.name, 2151554877, Object.assign({}, M.recordData), () => {})
+
+    testMocks.recordHandlerMock
+      .expects('broadcastUpdate')
+      .once()
+      .withExactArgs(M.recordUpdate.name, expectedBroadcastMessage(4071230), false, client.socketWrapper)
+
+    testMocks.recordHandlerMock
+      .expects('transitionComplete')
+      .once()
+      .withExactArgs(M.recordUpdate.name)
+
+    recordTransition.add(client.socketWrapper, Object.assign({}, M.recordUpdate, { version: -1 }))
+
+    expect(services.cache.lastSetVersion).to.equal(4071230)
+  })
+
+  it('rejects a version that skips the wrapped successor of the maximum as INVALID_VERSION', () => {
+    const MAX_VERSION = 2147483647
+    services.cache.set(M.recordUpdate.name, MAX_VERSION, Object.assign({}, M.recordData), () => {})
+
+    const invalidUpdate: any = Object.assign({}, M.recordUpdate, { version: 2 })
+    delete invalidUpdate.correlationId
+
+    client.socketWrapperMock
+      .expects('sendMessage')
+      .once()
+      .withExactArgs(Object.assign({}, invalidUpdate, {
+        action: C.RECORD_ACTION.INVALID_VERSION,
+        originalAction: C.RECORD_ACTION.UPDATE,
+        version: MAX_VERSION
+      }))
+
+    testMocks.recordHandlerMock
+      .expects('transitionComplete')
+      .once()
+      .withExactArgs(M.recordUpdate.name)
+
+    recordTransition.add(client.socketWrapper, invalidUpdate)
+
+    expect(services.cache.lastSetVersion).to.equal(MAX_VERSION)
+  })
+
+  it('sends VERSION_EXISTS for a duplicate of the maximum version', () => {
+    const MAX_VERSION = 2147483647
+    services.cache.set(M.recordUpdate.name, MAX_VERSION, Object.assign({}, M.recordData), () => {})
+
+    client.socketWrapperMock
+      .expects('sendMessage')
+      .once()
+      .withExactArgs({
+        topic: C.TOPIC.RECORD,
+        action: C.RECORD_ACTION.VERSION_EXISTS,
+        originalAction: C.RECORD_ACTION.UPDATE,
+        name: M.recordUpdate.name,
+        version: MAX_VERSION,
+        parsedData: M.recordData,
+        isWriteAck: false,
+        correlationId: undefined
+      })
+
+    testMocks.recordHandlerMock
+      .expects('transitionComplete')
+      .once()
+      .withExactArgs(M.recordUpdate.name)
+
+    recordTransition.add(client.socketWrapper, Object.assign({}, M.recordUpdate, { version: MAX_VERSION }))
+
+    expect(services.cache.lastSetVersion).to.equal(MAX_VERSION)
   })
 
   it('destroys the transition and ignores subsequent destroys', (done) => {

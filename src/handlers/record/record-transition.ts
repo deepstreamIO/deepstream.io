@@ -5,6 +5,34 @@ import { RecordWriteMessage, TOPIC, RECORD_ACTION, Message } from '../../constan
 import { SocketWrapper, DeepstreamConfig, DeepstreamServices, MetaData, EVENT } from '@deepstream/types'
 import { isOfType, isExcluded } from '../../utils/utils'
 
+/**
+ * Record versions are signed int32 on the wire (see the protobuf schema),
+ * so they must stay within [0, 2147483647]; -1 means "unversioned, assign
+ * one on the server". Once a record reaches the maximum its version rolls
+ * back to 0 and counts up from there again. Clients that see the version
+ * jump treat it as a conflicting remote update and re-read or recover from
+ * it, which resynchronizes them with the wrapped version.
+ */
+export const MAX_RECORD_VERSION = 2147483647
+const VERSION_CYCLE_LENGTH = MAX_RECORD_VERSION + 1
+
+export function normalizeRecordVersion (version: number): number {
+  if (version > MAX_RECORD_VERSION) {
+    return version % VERSION_CYCLE_LENGTH
+  }
+  if (version < -1) {
+    // A version above the int32 maximum sent over the binary protocol is
+    // decoded as the corresponding negative int32; reinterpret it unsigned.
+    return (version + 4294967296) % VERSION_CYCLE_LENGTH
+  }
+  return version
+}
+
+export function nextRecordVersion (version: number): number {
+  const normalizedVersion = normalizeRecordVersion(version)
+  return normalizedVersion >= MAX_RECORD_VERSION ? 0 : normalizedVersion + 1
+}
+
 interface Step {
   message: RecordWriteMessage
   sender: SocketWrapper
@@ -69,7 +97,8 @@ export class RecordTransition {
     if (this.lastVersion === null) {
       return false
     }
-    return version !== -1 && version <= this.lastVersion
+    const normalizedVersion = normalizeRecordVersion(version)
+    return normalizedVersion !== -1 && normalizedVersion <= this.lastVersion
   }
 
   /**
@@ -112,6 +141,10 @@ export class RecordTransition {
    * for the first time
    */
   public add (socketWrapper: SocketWrapper, message: RecordWriteMessage, upsert: boolean = false): void {
+    const normalizedVersion = normalizeRecordVersion(message.version)
+    if (normalizedVersion !== message.version) {
+      message = { ...message, version: normalizedVersion }
+    }
     const version = message.version
     const update = {
       message,
@@ -185,18 +218,21 @@ export class RecordTransition {
       }
     }
 
-    if (this.lastVersion !== null && version > this.lastVersion + 1) {
-      socketWrapper.sendMessage({
-        ...message,
-        action: RECORD_ACTION.INVALID_VERSION,
-        originalAction: message.action,
-      })
-      return
-    }
+    if (this.lastVersion !== null && version !== -1) {
+      const expectedVersion = nextRecordVersion(this.lastVersion)
+      if (version > expectedVersion && version !== this.lastVersion) {
+        socketWrapper.sendMessage({
+          ...message,
+          action: RECORD_ACTION.INVALID_VERSION,
+          originalAction: message.action,
+        })
+        return
+      }
 
-    if (this.lastVersion !== null && this.lastVersion !== version - 1 && version !== -1) {
-      this.sendVersionExists(update)
-      return
+      if (version !== expectedVersion) {
+        this.sendVersionExists(update)
+        return
+      }
     }
 
     if (version !== -1) {
@@ -261,7 +297,7 @@ export class RecordTransition {
       this.data = {}
       this.version = 0
     } else {
-      this.version = version
+      this.version = normalizeRecordVersion(version)
       this.data = data
     }
     this.flushVersionExists()
@@ -295,27 +331,30 @@ export class RecordTransition {
     let message = currentStep.message
 
     if (message.version === -1) {
-      message = Object.assign({}, message, { version: this.version + 1 })
+      message = Object.assign({}, message, { version: nextRecordVersion(this.version) })
+      currentStep.message = message
+    } else if (normalizeRecordVersion(message.version) !== message.version) {
+      message = Object.assign({}, message, { version: normalizeRecordVersion(message.version) })
       currentStep.message = message
     }
 
-    if (message.version > this.version + 1) {
-      currentStep.sender.sendMessage({
-        ...message,
-        action: RECORD_ACTION.INVALID_VERSION,
-        originalAction: currentStep.message.action,
-        version: this.version
-      })
+    const expectedVersion = nextRecordVersion(this.version)
+    if (message.version !== expectedVersion) {
+      if (message.version > expectedVersion && message.version !== this.version) {
+        currentStep.sender.sendMessage({
+          ...message,
+          action: RECORD_ACTION.INVALID_VERSION,
+          originalAction: currentStep.message.action,
+          version: this.version
+        })
+      } else {
+        this.sendVersionExists(currentStep)
+      }
       this.next()
       return
     }
 
-    if (this.version !== message.version - 1) {
-      this.sendVersionExists(currentStep)
-      this.next()
-      return
-    }
-
+    const previousVersion = this.version
     this.version = message.version
 
     if (message.action === RECORD_ACTION.PATCH_MULTI) {
@@ -334,7 +373,7 @@ export class RecordTransition {
           action: RECORD_ACTION.INVALID_MESSAGE_DATA,
           originalAction: message.action,
         })
-        this.version--
+        this.version = previousVersion
         this.next()
         return
       }
