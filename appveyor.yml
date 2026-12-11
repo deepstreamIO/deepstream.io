@@ -1,0 +1,28 @@
+# AppVeyor CI configuration.
+#
+# This is a Node.js project, not a Visual Studio/MSBuild project, so the
+# default MSBuild phase must be disabled and the unit tests run instead.
+# Without this file AppVeyor fails every build within seconds with:
+#   "The build phase is set to "MSBuild" mode (default), but no Visual
+#    Studio project or solution files were found in the root directory."
+version: "{build}"
+
+image: Visual Studio 2022
+
+environment:
+  nodejs_version: "22.22.0"
+
+install:
+  # Install the exact Node.js 22 release (x64) instead of relying on
+  # whatever happens to be pre-installed on the build worker; the
+  # `engines` field in package.json requires Node >= 22.
+  - ps: Update-NodeJsInstallation $env:nodejs_version x64
+  - npm install
+
+# Don't actually build an MSBuild project.
+build: off
+
+test_script:
+  - node --version
+  - npm --version
+  - npm test
