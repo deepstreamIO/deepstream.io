@@ -496,6 +496,35 @@ describe('record handler handles messages', () => {
     })
   })
 
+  it('rolls the version back to 0 at the maximum int32 version and then counts up again', () => {
+    const MAX_VERSION = 2147483647
+    services.cache.set(M.recordUpdate.name, MAX_VERSION, Object.assign({}, M.recordData), () => {})
+
+    const expectedWrappedUpdate: any = Object.assign({}, M.recordUpdate, { version: 0 })
+    const expectedNextUpdate: any = Object.assign({}, M.recordUpdate, { version: 1 })
+    // removed from the message while it is being broadcast, see RecordTransition
+    delete expectedWrappedUpdate.correlationId
+    delete expectedNextUpdate.correlationId
+
+    testMocks.subscriptionRegistryMock
+      .expects('sendToSubscribers')
+      .once()
+      .withExactArgs(M.recordUpdate.name, expectedWrappedUpdate, false, client.socketWrapper)
+
+    testMocks.subscriptionRegistryMock
+      .expects('sendToSubscribers')
+      .once()
+      .withExactArgs(M.recordUpdate.name, expectedNextUpdate, false, client.socketWrapper)
+
+    recordHandler.handle(client.socketWrapper, Object.assign({}, M.recordUpdate, { version: -1 }))
+    recordHandler.handle(client.socketWrapper, Object.assign({}, M.recordUpdate, { version: -1 }))
+
+    services.cache.get(M.recordUpdate.name, (error, version, data) => {
+      expect(version).to.equal(1)
+      expect(data).to.deep.equal(M.recordUpdate.parsedData)
+    })
+  })
+
   it.skip('creates records when using CREATEANDUPDATE', () => {
     testMocks.subscriptionRegistryMock
       .expects('sendToSubscribers')
