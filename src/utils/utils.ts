@@ -200,3 +200,31 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[0-9a-f]{4}-[0-9a
 export const validateUUID = (uuid: string): boolean => {
   return uuidPattern.test(uuid.toLowerCase())
 }
+
+/**
+ * Record versions are signed int32 on the wire, so they must stay within
+ * [0, 2147483647]; -1 means "unversioned, assign one on the server". Once a
+ * record reaches the maximum its version rolls back to 0 and counts up from
+ * there again. Clients that see the version jump treat it as a conflicting
+ * remote update and re-read or recover from it, which resynchronizes them
+ * with the wrapped version.
+ */
+export const MAX_RECORD_VERSION = 2147483647
+const VERSION_CYCLE_LENGTH = MAX_RECORD_VERSION + 1
+
+export function normalizeRecordVersion (version: number): number {
+  if (version > MAX_RECORD_VERSION) {
+    return version % VERSION_CYCLE_LENGTH
+  }
+  if (version < -1) {
+    // A version above the int32 maximum sent over the binary protocol is
+    // decoded as the corresponding negative int32; reinterpret it unsigned.
+    return (version + 4294967296) % VERSION_CYCLE_LENGTH
+  }
+  return version
+}
+
+export function nextRecordVersion (version: number): number {
+  const normalizedVersion = normalizeRecordVersion(version)
+  return normalizedVersion >= MAX_RECORD_VERSION ? 0 : normalizedVersion + 1
+}

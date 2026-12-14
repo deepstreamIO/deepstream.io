@@ -1,6 +1,6 @@
 import { SocketWrapper, DeepstreamServices, DeepstreamConfig } from '@deepstream/types'
 import { Message, RECORD_ACTION } from '../../constants'
-import { isExcluded } from '../../utils/utils'
+import { isExcluded, normalizeRecordVersion } from '../../utils/utils'
 
 type onCompleteCallback = (recordName: string, version: number, data: any, socket: SocketWrapper | null, message?: Message) => void
 type onErrorCallback = (event: any, errorMessage: string, recordName: string, socket: SocketWrapper | null, message?: Message) => void
@@ -38,16 +38,17 @@ function onStorageResponse (
       metaData, message
     )
   } else {
+    const normalizedVersion = normalizeRecordVersion(version)
     if (message) {
-      onComplete.call(context, recordName, version, data || null, socketWrapper, message)
+      onComplete.call(context, recordName, normalizedVersion, data || null, socketWrapper, message)
     } else {
-      onComplete.call(context, recordName, version, data || null, socketWrapper)
+      onComplete.call(context, recordName, normalizedVersion, data || null, socketWrapper)
     }
 
     // Promote to cache is disabled when coming from the record transition
     // since that might override the last set
     if (data && promoteToCache) {
-      services.cache.set(recordName, version, data, () => {}, metaData)
+      services.cache.set(recordName, normalizedVersion, data, () => {}, metaData)
     }
   }
 }
@@ -68,10 +69,11 @@ function onCacheResponse (
       metaData, message
     )
   } else if (data) {
+    const normalizedVersion = normalizeRecordVersion(version)
     if (message) {
-      onComplete.call(context, recordName, version, data, socketWrapper, message)
+      onComplete.call(context, recordName, normalizedVersion, data, socketWrapper, message)
     } else {
-      onComplete.call(context, recordName, version, data, socketWrapper)
+      onComplete.call(context, recordName, normalizedVersion, data, socketWrapper)
     }
   } else if (!isExcluded(config.record.storageExclusionPrefixes, recordName)) {
     let storageTimedOut = false
@@ -96,10 +98,11 @@ function onCacheResponse (
       }
     }, metaData)
   } else {
+    const normalizedVersion = normalizeRecordVersion(version)
     if (message) {
-      onComplete.call(context, recordName, version, data, socketWrapper, message)
+      onComplete.call(context, recordName, normalizedVersion, data, socketWrapper, message)
     } else {
-      onComplete.call(context, recordName, version, data, socketWrapper)
+      onComplete.call(context, recordName, normalizedVersion, data, socketWrapper)
     }
   }
 }

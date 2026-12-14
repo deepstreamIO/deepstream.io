@@ -3,7 +3,7 @@ import { recordRequestBinding } from './record-request'
 import { RecordTransition } from './record-transition'
 import { SubscriptionRegistry, Handler, DeepstreamConfig, DeepstreamServices, SocketWrapper, EVENT } from '@deepstream/types'
 import { ListenerRegistry } from '../../listen/listener-registry'
-import { isExcluded } from '../../utils/utils'
+import { isExcluded, normalizeRecordVersion } from '../../utils/utils'
 import { STATE_REGISTRY_TOPIC, RecordMessage, TOPIC, RecordWriteMessage, BulkSubscriptionMessage, ListenMessage, PARSER_ACTION, RECORD_ACTION as RA, JSONObject, Message, RECORD_ACTION, ALL_ACTIONS } from '../../constants'
 
 export default class RecordHandler extends Handler<RecordMessage> {
@@ -263,6 +263,10 @@ export default class RecordHandler extends Handler<RecordMessage> {
       if (error) {
         this.services.logger.error(EVENT.ERROR, `Error subscribing and head bulk for ${message.correlationId}`)
         return
+      }
+
+      for (const name of Object.keys(versions!)) {
+        versions![name] = normalizeRecordVersion(versions![name])
       }
 
       if (Object.keys(versions!).length > -1) {

@@ -72,7 +72,7 @@ function getJifToMsg () {
       topic: TOPIC.RECORD,
       action: RECORD_ACTION.CREATEANDPATCH,
       name: msg.recordName,
-      version: msg.version || -1,
+      version: (typeof msg.version === 'number' ? msg.version : -1),
       path: msg.path,
       parsedData: msg.data,
       isWriteAck: true,
@@ -86,7 +86,7 @@ function getJifToMsg () {
       topic: TOPIC.RECORD,
       action: RECORD_ACTION.CREATEANDUPDATE,
       name: msg.recordName,
-      version: msg.version || -1,
+      version: (typeof msg.version === 'number' ? msg.version : -1),
       parsedData: msg.data,
       isWriteAck: true,
       correlationId: 0
@@ -136,7 +136,7 @@ function getJifToMsg () {
       topic: TOPIC.RECORD,
       action: RECORD_ACTION.CREATEANDUPDATE,
       name: msg.listName,
-      version: msg.version || -1,
+      version: (typeof msg.version === 'number' ? msg.version : -1),
       parsedData: msg.data,
       isWriteAck: true,
       correlationId: 0

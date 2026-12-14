@@ -3,7 +3,9 @@ import RecordHandler from './record-handler'
 import { recordRequest } from './record-request'
 import { RecordWriteMessage, TOPIC, RECORD_ACTION, Message } from '../../constants'
 import { SocketWrapper, DeepstreamConfig, DeepstreamServices, MetaData, EVENT } from '@deepstream/types'
-import { isOfType, isExcluded } from '../../utils/utils'
+import { isOfType, isExcluded, normalizeRecordVersion, nextRecordVersion } from '../../utils/utils'
+
+export { MAX_RECORD_VERSION, normalizeRecordVersion, nextRecordVersion } from '../../utils/utils'
 
 interface Step {
   message: RecordWriteMessage
@@ -69,7 +71,10 @@ export class RecordTransition {
     if (this.lastVersion === null) {
       return false
     }
-    return version !== -1 && version <= this.lastVersion
+    const normalizedVersion = normalizeRecordVersion(version)
+    // The wrapped successor of the maximum version (0) has not been
+    // processed yet, even though it is numerically <= lastVersion.
+    return normalizedVersion !== -1 && normalizedVersion !== nextRecordVersion(this.lastVersion) && normalizedVersion <= this.lastVersion
   }
 
   /**
@@ -112,6 +117,10 @@ export class RecordTransition {
    * for the first time
    */
   public add (socketWrapper: SocketWrapper, message: RecordWriteMessage, upsert: boolean = false): void {
+    const normalizedVersion = normalizeRecordVersion(message.version)
+    if (normalizedVersion !== message.version) {
+      message = { ...message, version: normalizedVersion }
+    }
     const version = message.version
     const update = {
       message,
@@ -185,18 +194,21 @@ export class RecordTransition {
       }
     }
 
-    if (this.lastVersion !== null && version > this.lastVersion + 1) {
-      socketWrapper.sendMessage({
-        ...message,
-        action: RECORD_ACTION.INVALID_VERSION,
-        originalAction: message.action,
-      })
-      return
-    }
+    if (this.lastVersion !== null && version !== -1) {
+      const expectedVersion = nextRecordVersion(this.lastVersion)
+      if (version > expectedVersion && version !== this.lastVersion) {
+        socketWrapper.sendMessage({
+          ...message,
+          action: RECORD_ACTION.INVALID_VERSION,
+          originalAction: message.action,
+        })
+        return
+      }
 
-    if (this.lastVersion !== null && this.lastVersion !== version - 1 && version !== -1) {
-      this.sendVersionExists(update)
-      return
+      if (version !== expectedVersion) {
+        this.sendVersionExists(update)
+        return
+      }
     }
 
     if (version !== -1) {
@@ -261,7 +273,7 @@ export class RecordTransition {
       this.data = {}
       this.version = 0
     } else {
-      this.version = version
+      this.version = normalizeRecordVersion(version)
       this.data = data
     }
     this.flushVersionExists()
@@ -295,27 +307,30 @@ export class RecordTransition {
     let message = currentStep.message
 
     if (message.version === -1) {
-      message = Object.assign({}, message, { version: this.version + 1 })
+      message = Object.assign({}, message, { version: nextRecordVersion(this.version) })
+      currentStep.message = message
+    } else if (normalizeRecordVersion(message.version) !== message.version) {
+      message = Object.assign({}, message, { version: normalizeRecordVersion(message.version) })
       currentStep.message = message
     }
 
-    if (message.version > this.version + 1) {
-      currentStep.sender.sendMessage({
-        ...message,
-        action: RECORD_ACTION.INVALID_VERSION,
-        originalAction: currentStep.message.action,
-        version: this.version
-      })
+    const expectedVersion = nextRecordVersion(this.version)
+    if (message.version !== expectedVersion) {
+      if (message.version > expectedVersion && message.version !== this.version) {
+        currentStep.sender.sendMessage({
+          ...message,
+          action: RECORD_ACTION.INVALID_VERSION,
+          originalAction: currentStep.message.action,
+          version: this.version
+        })
+      } else {
+        this.sendVersionExists(currentStep)
+      }
       this.next()
       return
     }
 
-    if (this.version !== message.version - 1) {
-      this.sendVersionExists(currentStep)
-      this.next()
-      return
-    }
-
+    const previousVersion = this.version
     this.version = message.version
 
     if (message.action === RECORD_ACTION.PATCH_MULTI) {
@@ -334,7 +349,7 @@ export class RecordTransition {
           action: RECORD_ACTION.INVALID_MESSAGE_DATA,
           originalAction: message.action,
         })
-        this.version--
+        this.version = previousVersion
         this.next()
         return
       }
