@@ -118,7 +118,7 @@ const authenticationOptions = {
     type: 'array',
     items: {
       properties: {
-        type: { type: 'string', enum: ['none', 'file', 'http', 'storage'] },
+        type: { type: 'string', enum: ['none', 'file', 'http', 'storage', 'anyoauth'] },
         name: { type: 'string', minLength: 1 },
         path: { type: 'string', minLength: 1 },
         options: {
@@ -130,6 +130,7 @@ const authenticationOptions = {
             createUser: { type: 'boolean' },
             table: { type: 'string', minLength: 1 },
             endpointUrl: { type: 'string', format: 'uri'},
+            apiUrl: { type: 'string', format: 'uri' },
             permittedStatusCodes: { type: 'array', items: { type: 'integer' } },
             requestTimeout: { type: 'integer', minimum: 1 },
           }

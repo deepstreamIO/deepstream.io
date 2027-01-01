@@ -21,6 +21,7 @@ import { MQTTConnectionEndpoint } from '../connection-endpoint/mqtt/connection-e
 import { FileBasedAuthentication } from '../services/authentication/file/file-based-authentication'
 import { StorageBasedAuthentication } from '../services/authentication/storage/storage-based-authentication'
 import { HttpAuthentication } from '../services/authentication/http/http-authentication'
+import { AnyOAuthAuthentication } from '../services/authentication/anyoauth/anyoauth-authentication'
 import { NoopStorage } from '../services/storage/noop-storage'
 import { LocalCache } from '../services/cache/local-cache'
 import { StdOutLogger } from '../services/logger/std/std-out-logger'
@@ -385,6 +386,7 @@ function handleAuthStrategy (auth: PluginConfig, config: DeepstreamConfig, servi
     none: OpenAuthentication,
     file: FileBasedAuthentication,
     http: HttpAuthentication,
+    anyoauth: AnyOAuthAuthentication,
     storage: StorageBasedAuthentication
   }
 

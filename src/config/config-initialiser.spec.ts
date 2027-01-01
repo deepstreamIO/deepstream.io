@@ -106,6 +106,21 @@ describe('config-initializer', () => {
       expect(result.services.authentication.description).to.contain('File Authentication')
     })
 
+    it('works for authtype: anyoauth', () => {
+      const config = defaultConfig.get()
+      config.logLevel = LOG_LEVEL.OFF
+      config.auth = [{
+        type: 'anyoauth',
+        options: {
+          apiUrl: 'https://api.anyoauth.com',
+          requestTimeout: 2000
+        }
+      }]
+
+      const result = configInitialiser.initialize(new EventEmitter(), config)
+      expect(result.services.authentication.description).to.equal('AnyOAuth authentication (https://api.anyoauth.com)')
+    })
+
     it('works for authtype: http', () => {
       const config = defaultConfig.get()
       config.logLevel = LOG_LEVEL.OFF
