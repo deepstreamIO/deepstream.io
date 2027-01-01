@@ -289,6 +289,15 @@ auth:
   #     # the length of the resulting key
   #     keyLength: 32
 
+  # # verifying AnyOAuth access tokens against /v1/profile
+  # - type: anyoauth
+  #   options:
+  #     # AnyOAuth API origin (defaults to https://api.anyoauth.com)
+  #     apiUrl: https://api.anyoauth.com
+  #     # if the profile request didn't respond after this amount of milliseconds, the connection will be rejected
+  #     requestTimeout: 2000
+  #   # clients authenticate with { "token": "<AnyOAuth access token>" }
+
   # # getting permissions from a http webhook
   # - type: http
   #   options:
